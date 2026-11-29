@@ -31,6 +31,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -112,7 +113,7 @@ func (reconciler *Reconciler) ensurePartition(
 func (reconciler *Reconciler) finalizePartition(
 	ctx context.Context, nad *netv1.NetworkAttachmentDefinition,
 ) (reconcile.Result, error) {
-	if !hasFinalizer(nad) {
+	if !controllerutil.ContainsFinalizer(nad, utils.PartitionNADFinalizer) {
 		return reconcile.Result{}, nil
 	}
 	live, err := reconciler.hasLivePods(ctx, nad)
@@ -150,11 +151,10 @@ func (reconciler *Reconciler) hasLivePods(ctx context.Context, nad *netv1.Networ
 }
 
 func (reconciler *Reconciler) ensureFinalizer(ctx context.Context, nad *netv1.NetworkAttachmentDefinition) error {
-	if hasFinalizer(nad) {
+	base := nad.DeepCopy()
+	if !controllerutil.AddFinalizer(nad, utils.PartitionNADFinalizer) {
 		return nil
 	}
-	base := nad.DeepCopy()
-	nad.Finalizers = append(nad.Finalizers, utils.PartitionNADFinalizer)
 	patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 	if err := reconciler.Patch(ctx, nad, patch); err != nil {
 		return fmt.Errorf("add partition finalizer: %w", err)
@@ -182,13 +182,9 @@ func (reconciler *Reconciler) patchPKey(
 
 func (reconciler *Reconciler) removeFinalizer(ctx context.Context, nad *netv1.NetworkAttachmentDefinition) error {
 	base := nad.DeepCopy()
-	kept := make([]string, 0, len(nad.Finalizers))
-	for _, finalizer := range nad.Finalizers {
-		if finalizer != utils.PartitionNADFinalizer {
-			kept = append(kept, finalizer)
-		}
+	if !controllerutil.RemoveFinalizer(nad, utils.PartitionNADFinalizer) {
+		return nil
 	}
-	nad.Finalizers = kept
 	patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 	if err := reconciler.Patch(ctx, nad, patch); err != nil {
 		return fmt.Errorf("remove partition finalizer: %w", err)
@@ -204,20 +200,11 @@ func (reconciler *Reconciler) requeueSoon() reconcile.Result {
 	return reconcile.Result{RequeueAfter: period}
 }
 
-func hasFinalizer(nad *netv1.NetworkAttachmentDefinition) bool {
-	for _, finalizer := range nad.Finalizers {
-		if finalizer == utils.PartitionNADFinalizer {
-			return true
-		}
-	}
-	return false
-}
-
 // ibSriovPredicate passes ib-sriov NADs, and NADs that still carry the partition finalizer after
 // switching to another CNI, so deleting them still deletes the partition and the finalizer.
 func ibSriovPredicate() predicate.Predicate {
 	return predicate.NewPredicateFuncs(func(obj client.Object) bool {
 		nad, ok := obj.(*netv1.NetworkAttachmentDefinition)
-		return ok && (meta.IsIbSriov(nad) || hasFinalizer(nad))
+		return ok && (meta.IsIbSriov(nad) || controllerutil.ContainsFinalizer(nad, utils.PartitionNADFinalizer))
 	})
 }
