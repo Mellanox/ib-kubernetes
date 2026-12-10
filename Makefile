@@ -79,7 +79,7 @@ $(PLUGINSBUILDDIR): ; $(info Creating plugins build directory...)
 
 # Tools
 GOLANGCI_LINT = $(BIN_DIR)/golangci-lint-$(GOLANGCILINT_VERSION)
-GOLANGCILINT_VERSION ?= v2.14.0
+GOLANGCILINT_VERSION ?= v2.15.0
 .PHONY: golangci-lint ## Download golangci-lint locally if necessary.
 golangci-lint: $(GOLANGCI_LINT)
 $(GOLANGCI_LINT): | $(BIN_DIR)
